@@ -486,3 +486,28 @@ func TestRunner_AllCheckpointedFullPeriodWithoutAliasing(t *testing.T) {
 		t.Fatalf("unique slots claimed = %d, want 480", len(seen))
 	}
 }
+
+func TestRunner_DelayBoundsBySwarmSize(t *testing.T) {
+	r := NewRunner(&fakeTarget{ctx: context.Background()})
+	for offset := 0; offset < 50; offset++ {
+		rev := r.calculateReviewDelay(offset, 50, r.readingDelay)
+		if rev < 3*time.Second || rev >= 7*time.Second {
+			t.Fatalf("small-swarm review delay (offset=%d) = %v, want [3s, 7s)", offset, rev)
+		}
+		idle := r.calculateInterTurnDelay(50, r.loopDelay)
+		if idle < 3*time.Second || idle >= 7*time.Second {
+			t.Fatalf("small-swarm inter-turn delay = %v, want [3s, 7s)", idle)
+		}
+	}
+
+	for offset := 0; offset < 20; offset++ {
+		rev := r.calculateReviewDelay(offset, 65536, r.readingDelay)
+		if rev < 12*time.Second || rev >= 20*time.Second {
+			t.Fatalf("large-swarm review delay (offset=%d) = %v, want [12s, 20s)", offset, rev)
+		}
+		idle := r.calculateInterTurnDelay(65536, r.loopDelay)
+		if idle < 12*time.Second || idle >= 20*time.Second {
+			t.Fatalf("large-swarm inter-turn delay = %v, want [12s, 20s)", idle)
+		}
+	}
+}

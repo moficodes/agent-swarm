@@ -417,13 +417,13 @@ func (s *SimulationRunner) Start(count int) error {
 		for i := 0; i < count; i++ {
 			attendeeID := fmt.Sprintf("attendee-%02d", i+1)
 			runWG.Add(1)
-			go s.runAttendee(ctx, runWG, attendeeID, i, rDelay, lDelay)
+			go s.runAttendee(ctx, runWG, attendeeID, i, count, rDelay, lDelay)
 		}
 	} else {
 		numWorkers := min(count, 256)
 		for w := 0; w < numWorkers; w++ {
 			runWG.Add(1)
-			go s.runStridedWorker(ctx, runWG, w, rDelay, lDelay)
+			go s.runStridedWorker(ctx, runWG, w, count, rDelay, lDelay)
 		}
 	}
 
@@ -466,15 +466,29 @@ func (s *SimulationRunner) jitter(base time.Duration) time.Duration {
 	return time.Duration(rand.Intn(maxJitterMs)) * time.Millisecond
 }
 
-func (s *SimulationRunner) calculateReviewDelay(offset int, rDelay time.Duration) time.Duration {
+func (s *SimulationRunner) calculateReviewDelay(offset, totalCount int, rDelay time.Duration) time.Duration {
 	if rDelay < 100*time.Millisecond {
 		return rDelay + s.jitter(rDelay)
+	}
+	bucket := offset % 10
+	if totalCount > 0 && totalCount <= 256 {
+		// Base swarm profile (<=256 actors): shorter review pauses (3s - 7s,
+		// still longer than SUSPEND_AFTER=2s so actors checkpoint to GCS while
+		// awaiting approval) keep 50 simulated attendees busy enough to
+		// saturate the 2-pod minimum and trigger worker HPA autoscaling.
+		switch {
+		case bucket < 3:
+			return time.Duration(3000+rand.Intn(1000)) * time.Millisecond
+		case bucket < 8:
+			return time.Duration(4000+rand.Intn(2000)) * time.Millisecond
+		default:
+			return time.Duration(6000+rand.Intn(1000)) * time.Millisecond
+		}
 	}
 	// Realistic human-in-the-loop review delay (~12s - 20s) for an 80-90% idle duty cycle:
 	// - Fast Reviewers (30%): 12s - 14s
 	// - Standard Reviewers (50%): 14s - 18s
 	// - Thorough Reviewers (20%): 18s - 20s
-	bucket := offset % 10
 	switch {
 	case bucket < 3:
 		return time.Duration(12000+rand.Intn(2000)) * time.Millisecond
@@ -485,9 +499,14 @@ func (s *SimulationRunner) calculateReviewDelay(offset int, rDelay time.Duration
 	}
 }
 
-func (s *SimulationRunner) calculateInterTurnDelay(lDelay time.Duration) time.Duration {
+func (s *SimulationRunner) calculateInterTurnDelay(totalCount int, lDelay time.Duration) time.Duration {
 	if lDelay < 100*time.Millisecond {
 		return lDelay + s.jitter(lDelay)
+	}
+	if totalCount > 0 && totalCount <= 256 {
+		// Base swarm profile: 3s - 7s pause between turns (above SUSPEND_AFTER=2s
+		// so each actor suspends cleanly between turns while maintaining load).
+		return time.Duration(3000+rand.Intn(4000)) * time.Millisecond
 	}
 	// Between 12s and 20s idle pause between conversation turns (80-90% idle time)
 	return time.Duration(12000+rand.Intn(8000)) * time.Millisecond
@@ -794,7 +813,7 @@ func (s *SimulationRunner) runClaimedTurn(ctx context.Context, slotIndex int, ph
 	return true, attendeeID, "chat", err
 }
 
-func (s *SimulationRunner) runStridedWorker(ctx context.Context, wg *sync.WaitGroup, workerIdx int, rDelay, lDelay time.Duration) {
+func (s *SimulationRunner) runStridedWorker(ctx context.Context, wg *sync.WaitGroup, workerIdx, totalCount int, rDelay, lDelay time.Duration) {
 	defer wg.Done()
 
 	if workerIdx > 0 {
@@ -819,8 +838,8 @@ func (s *SimulationRunner) runStridedWorker(ctx context.Context, wg *sync.WaitGr
 
 		prompt := simulationPrompts[promptIdx]
 		promptIdx = (promptIdx + 1) % len(simulationPrompts)
-		reviewDelay := s.calculateReviewDelay(workerIdx, rDelay)
-		idleDelay := s.calculateInterTurnDelay(lDelay)
+		reviewDelay := s.calculateReviewDelay(workerIdx, totalCount, rDelay)
+		idleDelay := s.calculateInterTurnDelay(totalCount, lDelay)
 
 		executed, _, _, err := s.executeNextTurn(ctx, prompt, reviewDelay, idleDelay)
 		if !executed || err != nil {
@@ -837,7 +856,7 @@ func (s *SimulationRunner) runStridedWorker(ctx context.Context, wg *sync.WaitGr
 	}
 }
 
-func (s *SimulationRunner) runAttendee(ctx context.Context, wg *sync.WaitGroup, attendeeID string, offset int, rDelay, lDelay time.Duration) {
+func (s *SimulationRunner) runAttendee(ctx context.Context, wg *sync.WaitGroup, attendeeID string, offset, totalCount int, rDelay, lDelay time.Duration) {
 	defer wg.Done()
 
 	if s.isReserved(attendeeID, offset+1) {
@@ -880,7 +899,7 @@ func (s *SimulationRunner) runAttendee(ctx context.Context, wg *sync.WaitGroup, 
 		}
 
 		if chatMsg != nil && chatMsg.Approval != nil && chatMsg.Approval.ApprovalID != "" {
-			sleepDur := s.calculateReviewDelay(offset, rDelay)
+			sleepDur := s.calculateReviewDelay(offset, totalCount, rDelay)
 			if sleepDur > 0 {
 				select {
 				case <-ctx.Done():
@@ -892,7 +911,7 @@ func (s *SimulationRunner) runAttendee(ctx context.Context, wg *sync.WaitGroup, 
 			_ = s.sendApprove(ctx, attendeeID, token, chatMsg.Approval.ApprovalID)
 		}
 
-		sleepDur := s.calculateInterTurnDelay(lDelay)
+		sleepDur := s.calculateInterTurnDelay(totalCount, lDelay)
 		if sleepDur > 0 {
 			select {
 			case <-ctx.Done():

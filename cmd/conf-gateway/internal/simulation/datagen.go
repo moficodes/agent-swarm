@@ -500,11 +500,11 @@ func (s *SimulationRunner) HandleTurn(w http.ResponseWriter, r *http.Request) {
 		runWG.Done()
 		reviewDelay := time.Duration(payload.ReviewDelayMs) * time.Millisecond
 		if reviewDelay <= 0 {
-			reviewDelay = s.calculateReviewDelay(0, rDelay)
+			reviewDelay = s.calculateReviewDelay(0, simCount, rDelay)
 		}
 		idleDelay := time.Duration(payload.IdleDelayMs) * time.Millisecond
 		if idleDelay <= 0 {
-			idleDelay = s.calculateInterTurnDelay(lDelay)
+			idleDelay = s.calculateInterTurnDelay(simCount, lDelay)
 		}
 		now := time.Now()
 		dispatched := 0
@@ -605,11 +605,11 @@ func (s *SimulationRunner) HandleTurn(w http.ResponseWriter, r *http.Request) {
 	} else {
 		reviewDelay := time.Duration(payload.ReviewDelayMs) * time.Millisecond
 		if reviewDelay <= 0 {
-			reviewDelay = s.calculateReviewDelay(0, rDelay)
+			reviewDelay = s.calculateReviewDelay(0, simCount, rDelay)
 		}
 		idleDelay := time.Duration(payload.IdleDelayMs) * time.Millisecond
 		if idleDelay <= 0 {
-			idleDelay = s.calculateInterTurnDelay(lDelay)
+			idleDelay = s.calculateInterTurnDelay(simCount, lDelay)
 		}
 		executed, attendeeID, action, err = s.executeNextTurn(ctx, payload.Prompt, reviewDelay, idleDelay)
 	}

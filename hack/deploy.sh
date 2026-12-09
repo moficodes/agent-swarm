@@ -533,8 +533,8 @@ conf_render() {
   seats="$(conf_actors_per_worker)"
   local default_actor_cpu=1000
   local default_actor_mem=536870912
-  local default_think_min=1200
-  local default_think_max=2200
+  local default_think_min=1500
+  local default_think_max=2500
   local default_exec_min=800
   local default_exec_max=1600
   local default_suspend_after="2s"
